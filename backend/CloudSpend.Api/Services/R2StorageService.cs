@@ -10,19 +10,21 @@ public class R2StorageService
 
     public R2StorageService()
     {
-        var accountId = Environment.GetEnvironmentVariable("R2_ACCOUNT_ID");
-        var accessKey = Environment.GetEnvironmentVariable("R2_ACCESS_KEY_ID");
-        var secret = Environment.GetEnvironmentVariable("R2_SECRET_ACCESS_KEY");
-        _bucket = Environment.GetEnvironmentVariable("R2_BUCKET") ?? "";
-        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(accessKey) ||
+        // Works with any S3-compatible storage: Supabase Storage (free, no card), Cloudflare R2, AWS S3.
+        var endpoint = Environment.GetEnvironmentVariable("S3_ENDPOINT");
+        var region = Environment.GetEnvironmentVariable("S3_REGION") ?? "auto";
+        var accessKey = Environment.GetEnvironmentVariable("S3_ACCESS_KEY_ID");
+        var secret = Environment.GetEnvironmentVariable("S3_SECRET_ACCESS_KEY");
+        _bucket = Environment.GetEnvironmentVariable("S3_BUCKET") ?? "";
+        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(accessKey) ||
             string.IsNullOrWhiteSpace(secret) || string.IsNullOrWhiteSpace(_bucket))
-            throw new InvalidOperationException("Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET.");
+            throw new InvalidOperationException("Configure S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_BUCKET.");
 
         var config = new AmazonS3Config
         {
-            ServiceURL = $"https://{accountId}.r2.cloudflarestorage.com",
+            ServiceURL = endpoint,
             ForcePathStyle = true,
-            AuthenticationRegion = "auto"   // R2 uses the "auto" region when signing
+            AuthenticationRegion = region
         };
         _s3 = new AmazonS3Client(accessKey, secret, config);
     }
