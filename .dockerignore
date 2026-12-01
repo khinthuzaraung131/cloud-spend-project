@@ -1,0 +1,8 @@
+**/bin
+**/obj
+.git
+.github
+.env
+.vscode
+README.md
+frontend

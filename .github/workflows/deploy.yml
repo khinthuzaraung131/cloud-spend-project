@@ -1,0 +1,100 @@
+name: CloudSpend Build and Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  MAX_IMAGE_BYTES: 150000000   # 150 MB limit from the course brief
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore backend/CloudSpend.Api/CloudSpend.Api.csproj
+
+      - name: Build
+        run: dotnet build backend/CloudSpend.Api/CloudSpend.Api.csproj --configuration Release --no-restore
+
+      - name: Build Docker image
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
+
+      - name: Image size gate (< 150 MB)
+        run: |
+          SIZE=$(docker image inspect "$IMAGE:latest" --format '{{.Size}}')
+          echo "Image size: $SIZE bytes (limit $MAX_IMAGE_BYTES)"
+          if [ "$SIZE" -ge "$MAX_IMAGE_BYTES" ]; then
+            echo "::error::Docker image is larger than 150 MB"
+            exit 1
+          fi
+
+      - name: Check container runs as non-root
+        run: |
+          USER_ID=$(docker run --rm --entrypoint id "$IMAGE:latest" -u)
+          echo "Container user id: $USER_ID"
+          if [ "$USER_ID" = "0" ]; then
+            echo "::error::Container runs as root"
+            exit 1
+          fi
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR
+        run: |
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::error::RENDER_DEPLOY_HOOK secret is not set"
+            exit 1
+          fi
+          curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK"
+
+      - name: Smoke test /health
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          if [ -z "$API_BASE_URL" ]; then
+            echo "::warning::Repository variable API_BASE_URL is not set; skipping smoke test."
+            exit 0
+          fi
+          # Render needs a few minutes to build and restart; retry for up to ~10 minutes.
+          for i in $(seq 1 30); do
+            if curl --fail --silent --show-error "$API_BASE_URL/health"; then
+              echo; echo "Smoke test passed."
+              exit 0
+            fi
+            echo "Attempt $i failed; waiting 20s..."
+            sleep 20
+          done
+          echo "::error::/health did not return 200 in time"
+          exit 1

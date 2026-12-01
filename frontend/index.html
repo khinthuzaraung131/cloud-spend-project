@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CloudSpend — Expense Tracker</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top"><div class="brand">☁ CloudSpend</div><span>Expense management</span></header>
+<main class="container">
+  <section class="hero"><div><h1>Your spending, clearly.</h1><p>Track expenses and manage receipts.</p></div><button id="refresh">Refresh</button></section>
+  <section class="summary">
+    <article class="stat"><span>This month</span><strong id="total">$0.00</strong></article>
+    <article class="stat"><span>Expenses</span><strong id="count">0</strong></article>
+  </section>
+  <section class="panel">
+    <h2>Add expense</h2>
+    <form id="expense-form">
+      <div class="fields">
+        <label>Title<input name="title" required maxlength="100" placeholder="Groceries"></label>
+        <label>Amount (USD)<input name="amount" type="number" step="0.01" min="0.01" required placeholder="25.50"></label>
+        <label>Category<select name="category"><option>Food</option><option>Transport</option><option>Shopping</option><option>Bills</option><option>Health</option><option>Education</option><option>Travel</option><option>Other</option></select></label>
+        <label>Date<input name="expenseDate" type="date" required></label>
+        <label class="wide">Notes<textarea name="notes" rows="2" placeholder="Optional"></textarea></label>
+        <label class="wide">Receipt (JPEG, PNG, WebP, PDF; max 10 MB)<input id="receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"></label>
+      </div>
+      <button type="submit">Save expense</button><p id="form-message" class="message"></p>
+    </form>
+  </section>
+  <section class="panel"><div class="panel-head"><h2>Expenses</h2><select id="filter"><option value="">All categories</option><option>Food</option><option>Transport</option><option>Shopping</option><option>Bills</option><option>Health</option><option>Education</option><option>Travel</option><option>Other</option></select></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Title</th><th>Category</th><th>Amount</th><th>Receipt</th><th>Actions</th></tr></thead><tbody id="expenses"></tbody></table></div>
+    <p id="list-message" class="message"></p>
+  </section>
+  <section class="panel"><h2>Category summary</h2><div id="categories" class="category-list"></div></section>
+</main>
+<footer>CloudSpend · Cloud-native coursework demo</footer>
+<script src="js/config.js"></script><script src="js/app.js"></script>
+</body></html>
