@@ -21,12 +21,12 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connect
 
 builder.Services.AddSingleton<R2StorageService>();
 
-var frontendOrigin = Environment.GetEnvironmentVariable("FRONTEND_ORIGIN")
-                    ?? "https://your-project.pages.dev";
+var frontendOrigins = (Environment.GetEnvironmentVariable("FRONTEND_ORIGIN") ?? "https://your-project.pages.dev")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
-        policy.WithOrigins(frontendOrigin)
+        policy.WithOrigins(frontendOrigins)
               .AllowAnyHeader()
               .AllowAnyMethod());
 });
