@@ -9,6 +9,7 @@ RUN dotnet publish ./CloudSpend.Api/CloudSpend.Api.csproj -c Release -o /out --n
 # Alpine runtime: much smaller than the Debian aspnet image
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine
 WORKDIR /app
+RUN apk upgrade --no-cache
 COPY --from=build /out .
 # Alpine has no ICU libraries by default
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
