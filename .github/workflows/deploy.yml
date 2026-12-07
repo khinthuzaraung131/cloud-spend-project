@@ -156,7 +156,10 @@ jobs:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           [ -n "$RENDER_DEPLOY_HOOK" ] || { echo "::error::RENDER_DEPLOY_HOOK secret is not set"; exit 1; }
-          curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api:${{ github.sha }}"
+          SEP="?"
+          case "$RENDER_DEPLOY_HOOK" in *\?*) SEP="&" ;; esac
+          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK}${SEP}imgURL=${IMAGE}"
 
       - name: Smoke test /health
         env:
