@@ -1,82 +1,161 @@
-name: CloudSpend Build and Deploy
+name: CloudSpend CI/CD
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 env:
-  MAX_IMAGE_BYTES: 150000000   # 150 MB limit from the course brief
+  MAX_IMAGE_BYTES: 150000000   # 150 MB limit
+  VERSION_PREFIX: "1.0"        # semantic version = 1.0.<run number>
 
 jobs:
-  build:
+  # ---------- Quality gates (run in parallel) ----------
+  lint:
+    name: Lint (analyzers, warnings = errors)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - run: dotnet restore backend/CloudSpend.Api/CloudSpend.Api.csproj
+      - run: dotnet build backend/CloudSpend.Api/CloudSpend.Api.csproj -c Release --no-restore -warnaserror
 
-      - name: Restore
-        run: dotnet restore backend/CloudSpend.Api/CloudSpend.Api.csproj
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test backend/CloudSpend.Api.Tests/CloudSpend.Api.Tests.csproj -c Release
 
-      - name: Build
-        run: dotnet build backend/CloudSpend.Api/CloudSpend.Api.csproj --configuration Release --no-restore
+  audit:
+    name: Dependency audit (NuGet vulnerabilities)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore backend/CloudSpend.Api/CloudSpend.Api.csproj
+      - name: Fail on known vulnerable packages
+        run: |
+          OUT=$(dotnet list backend/CloudSpend.Api/CloudSpend.Api.csproj package --vulnerable --include-transitive 2>&1)
+          echo "$OUT"
+          if echo "$OUT" | grep -q "has the following vulnerable packages"; then
+            echo "::error::Vulnerable NuGet packages found"; exit 1
+          fi
+
+  build-image:
+    name: Build image and checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Build Docker image
         run: |
           IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
+          docker build --platform linux/amd64 -t "$IMAGE:${{ github.sha }}" .
 
       - name: Image size gate (< 150 MB)
         run: |
-          SIZE=$(docker image inspect "$IMAGE:latest" --format '{{.Size}}')
+          SIZE=$(docker image inspect "$IMAGE:${{ github.sha }}" --format '{{.Size}}')
           echo "Image size: $SIZE bytes (limit $MAX_IMAGE_BYTES)"
-          if [ "$SIZE" -ge "$MAX_IMAGE_BYTES" ]; then
-            echo "::error::Docker image is larger than 150 MB"
-            exit 1
-          fi
+          [ "$SIZE" -lt "$MAX_IMAGE_BYTES" ] || { echo "::error::Image is larger than 150 MB"; exit 1; }
 
-      - name: Check container runs as non-root
+      - name: Check non-root user
         run: |
-          USER_ID=$(docker run --rm --entrypoint id "$IMAGE:latest" -u)
+          USER_ID=$(docker run --rm --entrypoint id "$IMAGE:${{ github.sha }}" -u)
           echo "Container user id: $USER_ID"
-          if [ "$USER_ID" = "0" ]; then
-            echo "::error::Container runs as root"
-            exit 1
-          fi
+          [ "$USER_ID" != "0" ] || { echo "::error::Container runs as root"; exit 1; }
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Check HEALTHCHECK is defined
+        run: |
+          HC=$(docker image inspect "$IMAGE:${{ github.sha }}" --format '{{json .Config.Healthcheck}}')
+          echo "Healthcheck: $HC"
+          [ "$HC" != "null" ] || { echo "::error::No HEALTHCHECK instruction"; exit 1; }
+
+      - name: Save image for the next jobs
+        run: docker save "$IMAGE:${{ github.sha }}" -o image.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+
+  scan:
+    name: Container vulnerability scan (Trivy)
+    needs: build-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - name: Load image
+        run: |
+          docker load -i image.tar
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # ---------- Publish and deploy ----------
+  publish:
+    name: Push image to GHCR
+    needs: [lint, test, audit, build-image, scan]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - name: Load and tag
+        run: |
+          docker load -i image.tar
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api
+          VERSION="${VERSION_PREFIX}.${{ github.run_number }}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:$VERSION"
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Push image to GHCR
+      - name: Push (semantic version + commit SHA tags)
         run: |
+          docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:${{ github.sha }}"
-          docker push "$IMAGE:latest"
 
   deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main'
+    name: Deploy to Render and smoke test
+    needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Trigger Render deploy
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
-          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
-            echo "::error::RENDER_DEPLOY_HOOK secret is not set"
-            exit 1
-          fi
+          [ -n "$RENDER_DEPLOY_HOOK" ] || { echo "::error::RENDER_DEPLOY_HOOK secret is not set"; exit 1; }
           curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK"
 
       - name: Smoke test /health
@@ -84,17 +163,13 @@ jobs:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
           if [ -z "$API_BASE_URL" ]; then
-            echo "::warning::Repository variable API_BASE_URL is not set; skipping smoke test."
+            echo "::warning::API_BASE_URL variable is not set; skipping smoke test."
             exit 0
           fi
-          # Render needs a few minutes to build and restart; retry for up to ~10 minutes.
           for i in $(seq 1 30); do
             if curl --fail --silent --show-error "$API_BASE_URL/health"; then
-              echo; echo "Smoke test passed."
-              exit 0
+              echo; echo "Smoke test passed."; exit 0
             fi
-            echo "Attempt $i failed; waiting 20s..."
-            sleep 20
+            echo "Attempt $i failed; waiting 20s..."; sleep 20
           done
-          echo "::error::/health did not return 200 in time"
-          exit 1
+          echo "::error::/health did not return 200 in time"; exit 1

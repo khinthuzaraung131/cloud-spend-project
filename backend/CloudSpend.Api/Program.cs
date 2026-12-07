@@ -38,10 +38,13 @@ app.UseCors("Frontend");
 app.MapGet("/", () => Results.Ok(new { name = "CloudSpend API", status = "ok" }));
 
 // Used by the CI/CD smoke test and by Render's health check.
-app.MapGet("/health", async (AppDbContext db) =>
+async Task<IResult> HealthHandler(AppDbContext db) =>
     await db.Database.CanConnectAsync()
-        ? Results.Ok(new { status = "healthy", database = "up" })
-        : Results.Json(new { status = "unhealthy", database = "down" }, statusCode: 503));
+        ? Results.Ok(new { status = "ok", database = "connected" })
+        : Results.Json(new { status = "unhealthy", database = "disconnected" }, statusCode: 503);
+
+app.MapGet("/health", HealthHandler);
+app.MapGet("/healthz", HealthHandler);
 
 app.MapControllers();
 
@@ -50,7 +53,7 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.EnsureCreatedAsync();
 }
-
+app.Lifetime.ApplicationStopping.Register(() => Npgsql.NpgsqlConnection.ClearAllPools());
 app.Run();
 
 static class DbConnectionString
@@ -73,7 +76,9 @@ static class DbConnectionString
             Database = uri.AbsolutePath.TrimStart('/'),
             SslMode = Npgsql.SslMode.Require,
             Pooling = true,
-            MaxPoolSize = 5
+            MaxPoolSize = 5,
+            Timeout = 15,
+            CommandTimeout = 30,
         };
         if (uri.Query.Contains("sslmode=verify-full", StringComparison.OrdinalIgnoreCase))
             builder.SslMode = Npgsql.SslMode.VerifyFull;
