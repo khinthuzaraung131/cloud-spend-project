@@ -18,6 +18,17 @@ All tiers run on free plans, so today's bill is **$0 / month**.
 
 The free plans are not enough for 10,000 users. The limits that break first are in section 4.
 
+### Regions
+
+| Tier | Region |
+|---|---|
+| Render web service (API) | Ohio (US East) |
+| Neon PostgreSQL | AWS US East 2 (Ohio) |
+| Supabase Storage | Oceania (Sydney), ap-southeast-2 |
+| Cloudflare edge | Global (nearest data centre to each user) |
+
+The API and the database run in the same region, so each query is a short hop inside one data centre area and no query crosses an ocean. Users far from Ohio pay the round-trip time only for API calls; static files come from the nearest Cloudflare data centre. Receipt files do not pass through the API: the browser uploads to and downloads from Supabase directly with pre-signed URLs, so the Sydney storage region affects only the user's own upload and download speed, not API latency or Render bandwidth.
+
 ## 2. Usage assumptions for 10,000 MAU
 
 | Assumption | Value |
