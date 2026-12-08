@@ -156,18 +156,19 @@ jobs:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           [ -n "$RENDER_DEPLOY_HOOK" ] || { echo "::error::RENDER_DEPLOY_HOOK secret is not set"; exit 1; }
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api:${{ github.sha }}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/cloudspend-api:${VERSION_PREFIX}.${{ github.run_number }}"
+          ENC=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$IMAGE")
           SEP="?"
           case "$RENDER_DEPLOY_HOOK" in *\?*) SEP="&" ;; esac
-          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK}${SEP}imgURL=${IMAGE}"
+          echo "Deploying image $IMAGE"
+          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK}${SEP}imgURL=${ENC}" > /dev/null
 
       - name: Smoke test /health
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
           if [ -z "$API_BASE_URL" ]; then
-            echo "::warning::API_BASE_URL variable is not set; skipping smoke test."
-            exit 0
+            echo "::error::API_BASE_URL variable is not set"; exit 1
           fi
           for i in $(seq 1 30); do
             if curl --fail --silent --show-error "$API_BASE_URL/health"; then
