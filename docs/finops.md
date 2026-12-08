@@ -37,6 +37,11 @@ The API and the database run in the same region, so each query is a short hop in
 | API requests per session | 25 |
 | **API requests per month** | **1,000,000** (about 0.4 requests/second on average) |
 | API response size (JSON) | about 2 KB, so about 2 GB/month outbound from Render |
+| Sessions per month | 40,000 (10,000 MAU x 4) |
+| CDN requests for static files | about 320,000 per month (8 files per session: HTML, CSS, JS, images), served by Cloudflare Pages |
+| Requests through the Cloudflare proxy | about 1,320,000 per month (320,000 static + 1,000,000 API) |
+| DNS queries | about 100,000 per month (2 to 3 authoritative lookups per session after resolver caching) |
+| Render runtime | 730 hours per month (one always-on instance) |
 | Users who upload receipts | 30% of MAU, 3 receipts each per month |
 | **New receipts per month** | **9,000**, about 0.4 MB each = **3.6 GB/month** |
 | Receipt storage after 12 months | about 43 GB |
